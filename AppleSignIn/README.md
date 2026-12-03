@@ -106,10 +106,10 @@ func _on_apple_button_pressed():
         apple_plugin.signIn()
 
 func _on_apple_sign_in_success(identity_token: String, auth_code: String, user_id: String, email: String, full_name: String):
-    print("Apple Sign-In successful!")
-    print("User ID: ", user_id)
-    print("Email: ", email)  # May be empty on subsequent sign-ins
-    print("Name: ", full_name)  # May be empty on subsequent sign-ins
+    # Don't print user_id, email, full_name or the token: device logs are readable
+    # via Xcode, Console and crash reports. Email and name may be empty on
+    # subsequent sign-ins.
+    print("Apple Sign-In successful (email present: ", not email.is_empty(), ")")
 
     # Authenticate with Nakama using the identity token
     var session = await nakama_client.authenticate_apple_async(identity_token)
@@ -172,6 +172,14 @@ Emitted when credential state check completes.
 ### Email and Name Privacy
 
 Apple only provides the user's email and name on the **first** sign-in. Subsequent sign-ins will return empty strings for these fields. Store these values after the first sign-in if needed.
+
+### Logging
+
+The plugin logs its progress with a `[AppleSignIn]` prefix but never logs the
+user identifier, identity token, authorization code, email or full name. On
+success it logs only `[AppleSignIn] sign-in succeeded (email present: <bool>, name present: <bool>)`
+and the token and code lengths. Keep it that way: device logs are readable via
+Xcode, Console and crash reports.
 
 ### Testing
 

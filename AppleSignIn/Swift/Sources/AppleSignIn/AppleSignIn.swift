@@ -146,7 +146,7 @@ class AppleSignIn: Object {
     ///     - credential_state_checked: userIdentifier, isAuthorized
     @Callable
     func checkCredentialState(userIdentifier: String) {
-        GD.print("[AppleSignIn] checkCredentialState() called for user: \(userIdentifier)")
+        GD.print("[AppleSignIn] checkCredentialState() called")
         let appleIDProvider = ASAuthorizationAppleIDProvider()
         appleIDProvider.getCredentialState(forUserID: userIdentifier) { [weak self] credentialState, error in
             DispatchQueue.main.async {
@@ -229,7 +229,6 @@ class AppleSignIn: Object {
         GD.print("[AppleSignIn] handleAuthorizationSuccess() called")
 
         let userIdentifier = credential.user
-        GD.print("[AppleSignIn] User identifier: \(userIdentifier)")
 
         // Get identity token (JWT)
         var identityToken = ""
@@ -253,7 +252,6 @@ class AppleSignIn: Object {
 
         // Get email (may be nil on subsequent sign-ins)
         let email = credential.email ?? ""
-        GD.print("[AppleSignIn] Email: \(email.isEmpty ? "(empty)" : email)")
 
         // Get full name
         var fullName = ""
@@ -261,7 +259,9 @@ class AppleSignIn: Object {
             let formatter = PersonNameComponentsFormatter()
             fullName = formatter.string(from: nameComponents)
         }
-        GD.print("[AppleSignIn] Full name: \(fullName.isEmpty ? "(empty)" : fullName)")
+        // Never log the identifier, token, code, email or name themselves: device logs
+        // are readable via Xcode, Console and crash reports. Presence flags only.
+        GD.print("[AppleSignIn] sign-in succeeded (email present: \(!email.isEmpty), name present: \(!fullName.isEmpty))")
 
         GD.print("[AppleSignIn] Emitting signInSuccess signal...")
         signInSuccess.emit(identityToken, authorizationCode, userIdentifier, email, fullName)
