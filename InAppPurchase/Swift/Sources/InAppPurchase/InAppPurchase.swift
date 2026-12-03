@@ -263,7 +263,8 @@ class InAppPurchase: Object , ObservableObject {
     /// Builds a GDictionary containing transaction data for server-side validation
     /// `source` is "purchase" (this app's purchaseProduct), "update" (Transaction.updates:
     /// Ask to Buy approval, another device, the App Store, an unfinished transaction
-    /// replayed at launch) or "unfinished" (checkUnfinished). `finished` tells whether the
+    /// replayed at launch), "unfinished" (checkUnfinished) or "restore"
+    /// (restorePurchases in manual mode: a current entitlement). `finished` tells whether the
     /// plugin has finished (auto-finish mode) or will leave it to finishTransaction.
     internal func buildTransactionDictionary(
         transaction: Transaction, jwsRepresentation: String, source: String, finished: Bool
@@ -300,10 +301,15 @@ class InAppPurchase: Object , ObservableObject {
 
     /// @Callable
     ///
-    /// Synchronously restore purchases (does not block UI, callback when done)
+    /// Restore purchases (does not block UI, callback when done): AppStore.sync
+    /// (unless skipSync), then the current entitlements. In manual mode
+    /// (`setAutoFinish(false)`) each verified entitlement is first emitted through
+    /// `in_app_purchase_success_with_transaction` with source "restore" and its JWS,
+    /// for the game's server; the plugin does not finish it. Then, in both modes,
+    /// `in_app_purchase_restore_success(product_ids)` as before.
     @Callable
     func restorePurchases(skipSync noSync:Bool = false) {
-        restorePurchasesAsync(skipSync: noSync, completion: { products, error in
+        restorePurchasesAsync(skipSync: noSync, completion: { restored, error in
             guard error == nil else {
                 DispatchQueue.main.async {
                     self.inAppPurchaseRestoreError.emit(
@@ -311,9 +317,16 @@ class InAppPurchase: Object , ObservableObject {
                 }
                 return
             }
-            var productsArray = GArray()
-            products.forEach { productsArray.append(Variant($0)) }
             DispatchQueue.main.async {
+                if !self.autoFinish {
+                    for r in restored {
+                        self.inAppPurchaseSuccessWithTransaction.emit(self.buildTransactionDictionary(
+                            transaction: r.transaction, jwsRepresentation: r.jwsRepresentation,
+                            source: "restore", finished: false))
+                    }
+                }
+                var productsArray = GArray()
+                restored.forEach { productsArray.append(Variant($0.transaction.productID)) }
                 self.inAppPurchaseRestoreSuccess.emit(productsArray)
             }
         })

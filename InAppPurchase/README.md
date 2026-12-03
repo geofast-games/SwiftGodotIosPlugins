@@ -190,7 +190,7 @@ The unverified and revoked signals carry the same dictionary, plus `error` (Stri
 - `fetchActiveAutoRenewableSubscriptions()` - Fetch all active auto-renewable subscriptions, returning a list of product ids.
 - `fetchAutoRenewableTransactionCounts()` - Fetch all auto-renewable subscription transaction counts. Returns a dictionary, with product ids as the key, and the number of transactions as the value.  Useful for tracking monthly awards, etc.
 - `purchaseProduct(productID: String)` - Purchase a given pruduct.
-- `restorePurchases()` - Restore all the previous purchased products, returning a list of product ids.
+- `restorePurchases()` - Restore all the previous purchased products, returning a list of product ids. In manual mode (`setAutoFinish(false)`) each current entitlement is first emitted through `in_app_purchase_success_with_transaction` with source `"restore"` and its JWS, unfinished by the plugin, for the game's server.
 - `setAutoFinish(enabled: bool)` - true (default): the plugin finishes verified transactions itself. false: they stay unfinished until `finishTransaction`.
 - `getAutoFinish() -> bool` - The current mode.
 - `finishTransaction(transaction_id: String)` - Finish the unfinished transaction with this id; emits `in_app_purchase_transaction_finished` or `in_app_purchase_finish_error`.

@@ -145,41 +145,38 @@ extension InAppPurchase {
         }
     }
     
+    /// Syncs with the App Store (unless skipSync) and reads the current entitlements:
+    /// every verified transaction not revoked and not upgraded, with its JWS, so a
+    /// game can send each to its server (the restore of a non-consumable).
     internal func restorePurchasesAsync(
         skipSync noSync: Bool,
-        completion: @escaping ([String], InAppPurchaseError?) -> Void
+        completion: @escaping ([TransactionResult], InAppPurchaseError?) -> Void
     ) {
         Task {
             do {
                 // Perform a sync operation
                 if !noSync { try await AppStore.sync() }
 
-                var restoredProducts: [String] = []
-                // Fetch all current entitlements and filter valid transactions
-                for await restoredTransactions in Transaction
-                    .currentEntitlements
-                {
-                    switch restoredTransactions
-                    {
+                var restored: [TransactionResult] = []
+                for await result in Transaction.currentEntitlements {
+                    switch result {
                     case .verified(let transaction):
-                        // Check the type of product for the transaction
-                        // and provide access to the content as appropriate.
                         if transaction.revocationDate == nil
                             && transaction.isUpgraded == false
                         {
-                            restoredProducts.append(transaction.productID)
+                            // Not finished here: an entitlement is finished already,
+                            // or left to finishTransaction in manual mode.
+                            restored.append(TransactionResult(
+                                transaction: transaction,
+                                jwsRepresentation: result.jwsRepresentation,
+                                finished: false))
                         }
-                    case .unverified(
-                        let unverifiedTransaction, let verificationError):
-                        // Handle unverified transactions based on your
-                        // business model.
+                    case .unverified:
+                        // Never handed on as owned.
                         continue
-
                     }
                 }
-
-                // Call the completion handler with restored products
-                completion(restoredProducts, nil)
+                completion(restored, nil)
             } catch {
                 completion([], .failedToRestore)
             }
