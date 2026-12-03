@@ -25,6 +25,12 @@ func _ready() -> void:
 		_inapppurchase.in_app_purchase_error.connect(_on_in_app_purchase_error)
 		_inapppurchase.in_app_purchase_restore_success.connect(_on_in_app_purchase_restore_success)
 		_inapppurchase.in_app_purchase_restore_error.connect(_on_in_app_purchase_restore_error)
+		# Optional (finish-after-server flow, see below)
+		_inapppurchase.in_app_purchase_transaction_finished.connect(_on_in_app_purchase_transaction_finished)
+		_inapppurchase.in_app_purchase_finish_error.connect(_on_in_app_purchase_finish_error)
+		_inapppurchase.in_app_purchase_unverified_transaction.connect(_on_in_app_purchase_unverified_transaction)
+		_inapppurchase.in_app_purchase_transaction_revoked.connect(_on_in_app_purchase_transaction_revoked)
+		_inapppurchase.in_app_purchase_check_unfinished_done.connect(_on_in_app_purchase_check_unfinished_done)
 
 ```
 
@@ -40,7 +46,74 @@ func _on_in_app_purchase_success_with_transaction(result: Dictionary) -> void:
 func _on_in_app_purchase_error(error: int, message: String) -> void:
 func _on_in_app_purchase_restore_success(product_ids: Array[Variant]) -> void:
 func _on_in_app_purchase_restore_error(error: int, message: String) -> void:
+func _on_in_app_purchase_transaction_finished(transaction_id: String) -> void:
+func _on_in_app_purchase_finish_error(error: int, transaction_id: String) -> void:
+func _on_in_app_purchase_unverified_transaction(transaction: Dictionary) -> void:
+func _on_in_app_purchase_transaction_revoked(transaction: Dictionary) -> void:
+func _on_in_app_purchase_check_unfinished_done(count: int) -> void:
 ```
+
+# Finishing transactions after your server credits them (recommended)
+
+By default the plugin calls StoreKit's `Transaction.finish()` the moment a purchase
+is verified, before your game has sent the receipt to its server. If the app is killed
+in between, the purchase is paid but never credited, and StoreKit will not hand a
+finished transaction back. Turn auto-finish off to close that gap:
+
+```
+func _ready() -> void:
+	_iap = ClassDB.instantiate("InAppPurchase")
+	_iap.setAutoFinish(false)          # same frame as instantiate + connect
+	_iap.in_app_purchase_success_with_transaction.connect(_on_transaction)
+	_iap.in_app_purchase_transaction_finished.connect(_on_finished)
+	_iap.in_app_purchase_finish_error.connect(_on_finish_error)
+	_iap.in_app_purchase_unverified_transaction.connect(_on_unverified)
+	_iap.in_app_purchase_check_unfinished_done.connect(_on_check_done)
+	_iap.fetchProducts(PRODUCT_IDS)
+
+func _on_logged_in() -> void:
+	_iap.checkUnfinished()             # anything paid but not yet credited
+
+func _on_transaction(t: Dictionary) -> void:
+	if _in_flight.has(t.transaction_id):   # the same transaction can arrive more than once
+		return
+	_in_flight[t.transaction_id] = true
+	var ok := await my_server.validate(t.jws_representation)   # server credits once per transaction_id
+	_in_flight.erase(t.transaction_id)
+	if ok:
+		_iap.finishTransaction(t.transaction_id)
+	# not ok (offline, server error): do NOT finish; checkUnfinished() at the next
+	# launch or login hands it back.
+```
+
+1. `setAutoFinish(false)` right after instantiating.
+2. On `in_app_purchase_success_with_transaction`, send `jws_representation` to your server.
+3. When the server confirms it credited the purchase, call `finishTransaction(transaction_id)`.
+4. At launch (once the server is reachable) call `checkUnfinished()`.
+
+Rules that keep this safe:
+- **Deduplicate by `transaction_id`, on the server.** The same transaction can be
+  emitted more than once: StoreKit replays unfinished transactions on
+  `Transaction.updates` once at launch, `checkUnfinished()` emits them again, and a
+  purchase may also show up on `Transaction.updates`. The server must credit each
+  transaction id once (Nakama's `seen_before` does this).
+- Finish only after the server has the purchase. A transaction you never finish stays
+  in `Transaction.unfinished` for good, so it is safe to retry later.
+- Unverified transactions are never finished by the plugin and never sent on the
+  success signal; they go to `in_app_purchase_unverified_transaction`.
+- Revoked (refunded) transactions are never sent on the success signal; they go to
+  `in_app_purchase_transaction_revoked` and the plugin finishes them.
+
+## Transactions from `Transaction.updates`
+StoreKit delivers some transactions outside `purchaseProduct`: Ask to Buy approvals,
+purchases made on another device or in the App Store, offer codes, subscription
+renewals, and unfinished transactions replayed once at launch. The plugin forwards every
+verified, non-revoked one through `in_app_purchase_success_with_transaction` with
+`source = "update"`, **in both modes**. In auto-finish mode it also finishes them right
+after emitting, as before; earlier versions finished them without telling the game, so
+they were never credited. Games that already credit on this signal now also receive
+these; a duplicate is harmless when the server credits each transaction id once.
+The old `in_app_purchase_success(product_id)` signal is only emitted for `purchaseProduct`.
 
 # Technical details
 
@@ -54,6 +127,11 @@ func _on_in_app_purchase_restore_error(error: int, message: String) -> void:
 - `in_app_purchase_error` SignalWithArguments\<Int,Dictionary>
 - `in_app_purchase_restore_success` SignalWithArguments\<GArray>
 - `in_app_purchase_restore_error` SignalWithArguments\<Int,Dictionary>
+- `in_app_purchase_transaction_finished` SignalWithArguments\<String> (transaction_id)
+- `in_app_purchase_finish_error` SignalWithArguments\<Int,String> (error code, transaction_id)
+- `in_app_purchase_unverified_transaction` SignalWithArguments\<GDictionary>
+- `in_app_purchase_transaction_revoked` SignalWithArguments\<GDictionary>
+- `in_app_purchase_check_unfinished_done` SignalWithArguments\<Int> (number of unfinished transactions emitted)
 
 ### Transaction Data Exposed in `in_app_purchase_success_with_transaction`
 | Key                       | Type   | Description                               |
@@ -64,6 +142,26 @@ func _on_in_app_purchase_restore_error(error: int, message: String) -> void:
 | `jws_representation`      | String | Cryptographic proof for server validation |
 | `purchase_date`           | String | ISO8601 formatted timestamp               |
 | `app_account_token`       | String | Optional UUID (empty string if not set)   |
+| `source`                  | String | `purchase`, `update` (Transaction.updates) or `unfinished` (checkUnfinished) |
+| `finished`                | bool   | true if the plugin already finished it (auto-finish mode) |
+
+The unverified and revoked signals carry the same dictionary, plus `error` (String) or
+`revocation_date` (ISO8601) respectively.
+
+### Error codes
+| Code | Meaning |
+| ---- | ------- |
+| 1 | unknown error |
+| 2 | not authenticated |
+| 3 | not available |
+| 4 | product not found (call `fetchProducts` first) |
+| 5 | failed to fetch products |
+| 6 | purchase not completed (user cancelled, or failed in the sheet) |
+| 7 | failed to verify |
+| 8 | failed to restore |
+| 9 | pending (Ask to Buy); the approved transaction later arrives with `source = "update"` |
+| 10 | `finishTransaction`: no unfinished transaction has this id (already finished, or never existed) |
+| 11 | `finishTransaction`: the id is not a number |
 
 ## Methods
 
@@ -72,3 +170,7 @@ func _on_in_app_purchase_restore_error(error: int, message: String) -> void:
 - `fetchAutoRenewableTransactionCounts()` - Fetch all auto-renewable subscription transaction counts. Returns a dictionary, with product ids as the key, and the number of transactions as the value.  Useful for tracking monthly awards, etc.
 - `purchaseProduct(productID: String)` - Purchase a given pruduct.
 - `restorePurchases()` - Restore all the previous purchased products, returning a list of product ids.
+- `setAutoFinish(enabled: bool)` - true (default): the plugin finishes verified transactions itself. false: they stay unfinished until `finishTransaction`.
+- `getAutoFinish() -> bool` - The current mode.
+- `finishTransaction(transaction_id: String)` - Finish the unfinished transaction with this id; emits `in_app_purchase_transaction_finished` or `in_app_purchase_finish_error`.
+- `checkUnfinished()` - Emit every unfinished transaction (verified ones on the success signal with `source = "unfinished"`), then `in_app_purchase_check_unfinished_done`.

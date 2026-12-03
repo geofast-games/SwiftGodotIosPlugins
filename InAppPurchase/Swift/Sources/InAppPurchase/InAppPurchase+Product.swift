@@ -28,6 +28,8 @@ extension InAppPurchase {
     internal struct TransactionResult {
         let transaction: Transaction
         let jwsRepresentation: String
+        /// Whether the plugin finished it (auto-finish mode).
+        let finished: Bool
     }
 
     internal func purchaseProductAsync(
@@ -46,10 +48,11 @@ extension InAppPurchase {
                 case .success(let verification):
                     switch verification {
                     case .verified(let transaction):
-                        await self.handleTransaction(transaction)
+                        let finished = await self.handleTransaction(transaction)
                         let transactionResult = TransactionResult(
                             transaction: transaction,
-                            jwsRepresentation: verification.jwsRepresentation
+                            jwsRepresentation: verification.jwsRepresentation,
+                            finished: finished
                         )
                         completion(transactionResult, nil)
                     case .unverified(_, let error):
