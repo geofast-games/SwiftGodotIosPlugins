@@ -41,7 +41,28 @@ COPY_COMMANDS=()
 
 # MARK: Build iOS
 
+# MARK: Patches to dependencies
+
+# Applies ../../patches/swiftgodot-*.patch to the SwiftGodot checkout after
+# the packages are fetched; a patch already in place is skipped. See
+# patches/README.md.
+apply_patches() {
+	xcodebuild -resolvePackageDependencies -clonedSourcePackagesDirPath ".build" -quiet || return 1
+	checkout=".build/checkouts/SwiftGodot"
+	for patch in ../../patches/swiftgodot-*.patch(N); do
+		if git -C "$checkout" apply --reverse --check "$PWD/$patch" 2>/dev/null; then
+			echo "Patch already applied: $patch:t"
+			continue
+		fi
+		chmod -R u+w "$checkout/Sources"
+		git -C "$checkout" apply "$PWD/$patch" || { echo "${BOLD}${RED}Cannot apply $patch:t${RESET_FORMATTING}"; return 1; }
+		echo "Applied patch: $patch:t"
+	done
+	return 0
+}
+
 build_ios() {
+	apply_patches || return 1
 	destination="generic/platform=iOS"
 	device="iphoneos"
 	if [[ $3 == "simulator" ]]; then

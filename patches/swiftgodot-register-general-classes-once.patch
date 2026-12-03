@@ -1,0 +1,22 @@
+diff --git a/Sources/SwiftGodot/EntryPoint.swift b/Sources/SwiftGodot/EntryPoint.swift
+index ca339572..ed05d8f6 100644
+--- a/Sources/SwiftGodot/EntryPoint.swift
++++ b/Sources/SwiftGodot/EntryPoint.swift
+@@ -32,9 +32,17 @@ public protocol ExtensionInterface {
+     func getCurrenDomain() -> UInt8
+ }
+ 
++/// Several GDExtensions can share one SwiftGodot library (InAppPurchase and
++/// AppleSignIn in one app). Each one's scene-level init calls initClasses();
++/// registering SignalProxy a second time trips the duplicate-class trap in
++/// register(), so it is registered once per process.
++private var generalClassesRegistered = false
++
+ public extension ExtensionInterface {
+     // Register any general Godot classes/methods here
+     public func initClasses() {
++        if generalClassesRegistered { return }
++        generalClassesRegistered = true
+         SignalProxy.initClass()
+     }
+ }
