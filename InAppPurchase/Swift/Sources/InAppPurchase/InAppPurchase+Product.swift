@@ -30,6 +30,8 @@ extension InAppPurchase {
         let jwsRepresentation: String
         /// Whether the plugin finished it (auto-finish mode).
         let finished: Bool
+        /// Set when StoreKit could not verify the transaction (never finished).
+        var verificationError: String? = nil
     }
 
     internal func purchaseProductAsync(
@@ -55,8 +57,15 @@ extension InAppPurchase {
                             finished: finished
                         )
                         completion(transactionResult, nil)
-                    case .unverified(_, let error):
-                        completion(nil, .failedToVerify)
+                    case .unverified(let transaction, let error):
+                        // Not finished, in either mode (as before).
+                        let unverified = TransactionResult(
+                            transaction: transaction,
+                            jwsRepresentation: verification.jwsRepresentation,
+                            finished: false,
+                            verificationError: String(describing: error)
+                        )
+                        completion(unverified, .failedToVerify)
                     }
                 case .pending:
                     completion(nil, .pending)

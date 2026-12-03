@@ -58,7 +58,17 @@ func _on_in_app_purchase_check_unfinished_done(count: int) -> void:
 By default the plugin calls StoreKit's `Transaction.finish()` the moment a purchase
 is verified, before your game has sent the receipt to its server. If the app is killed
 in between, the purchase is paid but never credited, and StoreKit will not hand a
-finished transaction back. Turn auto-finish off to close that gap:
+finished transaction back.
+
+**In auto-finish mode the transaction is already finished when
+`in_app_purchase_success_with_transaction` reaches your handler.** Your game must credit
+the purchase, or persist it (to disk, so a retry survives a kill), synchronously inside
+that handler; anything it defers can be lost. Auto-finish mode also never reports
+transactions that arrive outside `purchaseProduct` (see below).
+
+The recommended mode is manual: `setAutoFinish(false)`, `finishTransaction` after your
+server credited the purchase, and `checkUnfinished()` at launch and whenever the game
+comes back online:
 
 ```
 func _ready() -> void:
@@ -100,19 +110,30 @@ Rules that keep this safe:
 - Finish only after the server has the purchase. A transaction you never finish stays
   in `Transaction.unfinished` for good, so it is safe to retry later.
 - Unverified transactions are never finished by the plugin and never sent on the
-  success signal; they go to `in_app_purchase_unverified_transaction`.
+  success signal; they go to `in_app_purchase_unverified_transaction`. From
+  `purchaseProduct` they also still emit `in_app_purchase_error(7, ...)`; the
+  unverified signal is added there in manual mode only.
 - Revoked (refunded) transactions are never sent on the success signal; they go to
   `in_app_purchase_transaction_revoked` and the plugin finishes them.
 
 ## Transactions from `Transaction.updates`
 StoreKit delivers some transactions outside `purchaseProduct`: Ask to Buy approvals,
 purchases made on another device or in the App Store, offer codes, subscription
-renewals, and unfinished transactions replayed once at launch. The plugin forwards every
-verified, non-revoked one through `in_app_purchase_success_with_transaction` with
-`source = "update"`, **in both modes**. In auto-finish mode it also finishes them right
-after emitting, as before; earlier versions finished them without telling the game, so
-they were never credited. Games that already credit on this signal now also receive
-these; a duplicate is harmless when the server credits each transaction id once.
+renewals, and unfinished transactions replayed once at launch.
+
+- **Manual mode** (`setAutoFinish(false)`): the plugin forwards every verified,
+  non-revoked one through `in_app_purchase_success_with_transaction` with
+  `source = "update"` and leaves it unfinished. A purchase you made with
+  `purchaseProduct` may arrive here too, after (or, rarely, before) its `"purchase"`
+  emit: both are unfinished, so deduplicate by `transaction_id` and finish once.
+- **Auto-finish mode** (default): unchanged from earlier versions. The plugin finishes
+  them silently and does not emit them, so a game in this mode never credits an Ask to
+  Buy approval or a purchase made elsewhere. `checkUnfinished()` in this mode also
+  finishes silently. Use manual mode to receive them.
+
+In both modes revoked transactions go to `in_app_purchase_transaction_revoked` and
+unverified ones to `in_app_purchase_unverified_transaction`; a game that does not
+connect these signals is unaffected (emitting an unconnected signal does nothing).
 The old `in_app_purchase_success(product_id)` signal is only emitted for `purchaseProduct`.
 
 # Technical details
@@ -142,7 +163,7 @@ The old `in_app_purchase_success(product_id)` signal is only emitted for `purcha
 | `jws_representation`      | String | Cryptographic proof for server validation |
 | `purchase_date`           | String | ISO8601 formatted timestamp               |
 | `app_account_token`       | String | Optional UUID (empty string if not set)   |
-| `source`                  | String | `purchase`, `update` (Transaction.updates) or `unfinished` (checkUnfinished) |
+| `source`                  | String | `purchase`, `update` (Transaction.updates, manual mode) or `unfinished` (checkUnfinished, manual mode) |
 | `finished`                | bool   | true if the plugin already finished it (auto-finish mode) |
 
 The unverified and revoked signals carry the same dictionary, plus `error` (String) or
@@ -159,7 +180,7 @@ The unverified and revoked signals carry the same dictionary, plus `error` (Stri
 | 6 | purchase not completed (user cancelled, or failed in the sheet) |
 | 7 | failed to verify |
 | 8 | failed to restore |
-| 9 | pending (Ask to Buy); the approved transaction later arrives with `source = "update"` |
+| 9 | pending (Ask to Buy); in manual mode the approved transaction later arrives with `source = "update"` |
 | 10 | `finishTransaction`: no unfinished transaction has this id (already finished, or never existed) |
 | 11 | `finishTransaction`: the id is not a number |
 

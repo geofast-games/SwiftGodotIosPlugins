@@ -100,7 +100,8 @@ class InAppPurchase: Object , ObservableObject {
     @Signal var inAppPurchaseFinishError: SignalWithArguments<Int, String>
     /// @Signal
     /// StoreKit delivered a transaction that failed verification (from
-    /// `Transaction.updates` or `checkUnfinished`). It is never finished by the plugin.
+    /// `Transaction.updates`, `checkUnfinished`, or in manual mode `purchaseProduct`,
+    /// which also still emits error 7). It is never finished by the plugin.
     /// Dictionary: the same keys as the success signal plus `error` (String).
     @Signal var inAppPurchaseUnverifiedTransaction: SignalWithArguments<GDictionary>
     /// @Signal
@@ -228,6 +229,17 @@ class InAppPurchase: Object , ObservableObject {
             completion: { result, error in
                 guard error == nil, let result = result else {
                     DispatchQueue.main.async {
+                        // Manual mode: also say which transaction failed verification,
+                        // so the game can link it (it stays unfinished).
+                        if error == .failedToVerify, let result = result, !self.autoFinish {
+                            var dict = self.buildTransactionDictionary(
+                                transaction: result.transaction,
+                                jwsRepresentation: result.jwsRepresentation,
+                                source: "purchase", finished: false)
+                            dict["error"] = Variant(result.verificationError ?? "")
+                            self.inAppPurchaseUnverifiedTransaction.emit(dict)
+                        }
+                        // Kept for compatibility: games handle code 7 here.
                         self.inAppPurchaseError.emit(
                             error!.rawValue, error!.localizedDescription)
                     }
@@ -371,8 +383,8 @@ class InAppPurchase: Object , ObservableObject {
     /// through `in_app_purchase_transaction_revoked`, unverified ones through
     /// `in_app_purchase_unverified_transaction`; then
     /// `in_app_purchase_check_unfinished_done(count)`. Call it at launch, once the
-    /// game can reach its server. In auto-finish mode the verified ones are finished
-    /// after they are emitted.
+    /// game can reach its server. Meant for manual mode: in auto-finish mode the
+    /// verified ones are finished silently, not emitted.
     @Callable
     func checkUnfinished() {
         Task {
@@ -407,7 +419,8 @@ class InAppPurchase: Object , ObservableObject {
         }
     }
 
-    /// Hand a transaction StoreKit delivered outside purchaseProduct to the game.
+    /// Hand a transaction StoreKit delivered outside purchaseProduct to the game
+    /// (manual mode only for verified ones; auto-finish mode finishes them silently).
     /// Runs on the main actor: the auto-finish decision is taken there, after the
     /// game's setup code (instantiate, connect, setAutoFinish) has run in the same
     /// frame, so a transaction replayed at launch is not finished under the wrong mode.
@@ -428,14 +441,19 @@ class InAppPurchase: Object , ObservableObject {
                 return
             }
             self.purchasedProductIDs.insert(transaction.productID)
-            let finishNow = autoFinish
+            if autoFinish {
+                // Auto-finish (default) mode: exactly the plugin's original behaviour,
+                // finish silently. Games in this mode credit only what purchaseProduct
+                // reports; forwarding updates would repeat their client side effects
+                // for purchases already credited elsewhere (another device, a replay).
+                Task { await transaction.finish() }
+                return
+            }
+            // Manual mode: hand it to the game, which finishes it after its server.
             let dict = buildTransactionDictionary(
                 transaction: transaction, jwsRepresentation: result.jwsRepresentation,
-                source: source, finished: finishNow)
+                source: source, finished: false)
             inAppPurchaseSuccessWithTransaction.emit(dict)
-            if finishNow {
-                Task { await transaction.finish() }
-            }
         case .unverified(let transaction, let error):
             // Never finish an unverified transaction: it stays for the game to judge.
             GD.printErr("Unverified transaction \(transaction.id): \(error)")
