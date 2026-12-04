@@ -80,6 +80,12 @@ class InAppPurchase: Object , ObservableObject {
     /// server has credited the purchase. Read and written on the main thread only.
     internal var autoFinish: Bool = true
 
+    /// Manual mode: each verified transaction handed to the game, by id, until the
+    /// game finishes it. `finishTransaction` finishes this object: a transaction just
+    /// bought is not listed in `Transaction.unfinished` yet, so searching there alone
+    /// answered "not found" and left it unfinished until the next launch. Main thread only.
+    internal var handedOver: [UInt64: Transaction] = [:]
+
     // StoreKit's transaction listener
     private var updateListenerTask: Task<Void, Never>?
 
@@ -320,6 +326,7 @@ class InAppPurchase: Object , ObservableObject {
             DispatchQueue.main.async {
                 if !self.autoFinish {
                     for r in restored {
+                        self.handedOver[r.transaction.id] = r.transaction
                         self.inAppPurchaseSuccessWithTransaction.emit(self.buildTransactionDictionary(
                             transaction: r.transaction, jwsRepresentation: r.jwsRepresentation,
                             source: "restore", finished: false))
@@ -354,7 +361,8 @@ class InAppPurchase: Object , ObservableObject {
     /// @Callable
     ///
     /// Finish the unfinished transaction with this id (the `transaction_id` of the
-    /// success signal). Emits `in_app_purchase_transaction_finished(transaction_id)`,
+    /// success signal): the one this plugin handed over, else the one
+    /// `Transaction.unfinished` lists. Emits `in_app_purchase_transaction_finished(transaction_id)`,
     /// or `in_app_purchase_finish_error(code, transaction_id)` with code 10 when no
     /// unfinished transaction has this id (already finished, or never existed) and
     /// 11 when the id is not a number.
@@ -364,6 +372,15 @@ class InAppPurchase: Object , ObservableObject {
             DispatchQueue.main.async {
                 self.inAppPurchaseFinishError.emit(
                     InAppPurchaseError.invalidTransactionId.rawValue, transactionID)
+            }
+            return
+        }
+        if let transaction = handedOver.removeValue(forKey: id) {
+            Task {
+                await transaction.finish()
+                DispatchQueue.main.async {
+                    self.inAppPurchaseTransactionFinished.emit(transactionID)
+                }
             }
             return
         }
@@ -463,6 +480,7 @@ class InAppPurchase: Object , ObservableObject {
                 return
             }
             // Manual mode: hand it to the game, which finishes it after its server.
+            handedOver[transaction.id] = transaction
             let dict = buildTransactionDictionary(
                 transaction: transaction, jwsRepresentation: result.jwsRepresentation,
                 source: source, finished: false)
@@ -487,7 +505,10 @@ class InAppPurchase: Object , ObservableObject {
     @MainActor
     internal func handleTransaction(_ transaction: Transaction) -> Bool {
         self.purchasedProductIDs.insert(transaction.productID)
-        guard autoFinish else { return false }
+        guard autoFinish else {
+            handedOver[transaction.id] = transaction
+            return false
+        }
         Task {
             await transaction.finish()
         }

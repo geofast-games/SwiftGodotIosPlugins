@@ -181,7 +181,7 @@ The unverified and revoked signals carry the same dictionary, plus `error` (Stri
 | 7 | failed to verify |
 | 8 | failed to restore |
 | 9 | pending (Ask to Buy); in manual mode the approved transaction later arrives with `source = "update"` |
-| 10 | `finishTransaction`: no unfinished transaction has this id (already finished, or never existed) |
+| 10 | `finishTransaction`: neither handed over by this plugin nor unfinished (already finished, or never existed) |
 | 11 | `finishTransaction`: the id is not a number |
 
 ## Methods
